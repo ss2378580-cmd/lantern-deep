@@ -106,7 +106,7 @@
   };
 
   const LORE = {
-    glow: { title: 'Notice, nailed to the well', text: 'After thirty quiet years the old mine is glowing again. Light comes up through the well at night.', question: 'Who lit a lamp down there?', kind: 'story' },
+    glow: { title: 'Notice, nailed to the well', text: 'The old mine is glowing again. Something huge is waking up down there. The Big Lamp that kept it asleep broke into three pieces.', question: 'Who lit a lamp down there?', kind: 'story' },
     expedition: { title: "Expedition log, day 3", text: 'Six of us went down. The roots close behind us at night. Marrit says we should leave marks, so someone can follow.', question: 'Did anyone ever follow them?', kind: 'story' },
     notalone: { title: 'Scratched into the wall', text: 'Count the bootprints. We were six. There are seven sets, and the seventh walks backwards.', question: 'What was walking with them?', kind: 'story' },
     recognise: { title: 'A thought, not your own', text: 'They lean toward your flame, as if they know it. As if they have waited a long time to see it again.', question: 'Where have they seen this lantern before?', kind: 'story' },
@@ -149,6 +149,14 @@
     const q = QUIPS[key];
     return Array.isArray(q) ? q[Math.floor(Math.random() * q.length)] : q || '';
   };
+
+  // The goal of the game: find these, carry them home, then shut the Big Door.
+  const PIECES = [
+    { id: 'mossy', name: 'Mossy Piece', layer: 1, where: 'the Rootbound Caves' },
+    { id: 'rusty', name: 'Rusty Piece', layer: 1, where: 'the locked vault in the caves (get the rusty key first)' },
+    { id: 'soggy', name: 'Soggy Piece', layer: 2, where: 'the Flooded Ruins, down the stairs' }
+  ];
+  const WIN_BONUS = 500;
 
   // === 3. UTILITIES =========================================================
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -208,8 +216,11 @@
         bestDepth: 0,
         echoes: {},     // layer number -> death echo
         tutorialDone: false,
-        stats: { runs: 0, escapes: 0, deaths: 0, echoesRecovered: 0, banked: 0, layer1: 0, layer2: 0 },
-        settings: { muted: false, reducedMotion: prefersReduced, highContrast: false, textSize: 1, keys: Object.assign({}, DEFAULT_KEYS) }
+        introSeen: false,
+        pieces: {},     // Lamp Pieces brought safely home
+        won: false,
+        stats: { runs: 0, escapes: 0, deaths: 0, echoesRecovered: 0, banked: 0, layer1: 0, layer2: 0, wins: 0 },
+        settings: { guide: true, muted: false, reducedMotion: prefersReduced, highContrast: false, textSize: 1, keys: Object.assign({}, DEFAULT_KEYS) }
       };
     }
 
@@ -483,6 +494,8 @@
       giggle: () => arpeggio([620, 760, 560, 700, 480], 0.085, 0.1, 0.07, 'triangle'),
       slurp: () => { noise(0.45, 0.2, 'bandpass', 650); tone(520, 0.4, 0.1, 'sawtooth', 110); },
       pop: () => tone(260, 0.12, 0.2, 'sine', 1100),
+      snore: () => { tone(95, 1.1, 0.22, 'sawtooth', 60); noise(1.1, 0.12, 'lowpass', 260); tone(300, 0.6, 0.07, 'sine', 520, 1.15); },
+      win: () => arpeggio([523, 659, 784, 1047, 784, 1047, 1319], 0.14, 0.6, 0.17, 'triangle'),
       geyser: () => noise(0.7, 0.2, 'highpass', 1200)
     };
 
@@ -779,6 +792,17 @@
       const exit = by('exit')[0];
       addItem(w, layer === 1 ? 'stairs' : 'deepdoor', { x: (exit.centerX + 0.5) * TS, y: (exit.centerY + 0.5) * TS }, { room: exit.id, known: false });
 
+      // Lamp Pieces not yet brought home. The second one is always locked in the vault.
+      PIECES.filter(p => p.layer === layer && !(opts.pieces && opts.pieces[p.id])).forEach(p => {
+        const open = w.rooms.filter(r => ['normal', 'treasure', 'spring', 'key', 'lever'].includes(r.role)).sort((a, b) => b.depth - a.depth);
+        let room;
+        if (p.id === 'rusty') room = by('vault')[0];
+        else if (p.id === 'mossy') room = rng.pick(open.filter(r => r.depth >= 2 && r.depth <= 3));
+        else room = by('treasure')[0];
+        room = room || open[0] || exit;
+        addItem(w, 'piece', spot(w, rng, room, { open: true }), { piece: p.id, room: room.id });
+      });
+
       if (tutorial && layer === 1) {
         // A relic in plain sight, a few steps along the way to the first lift.
         const next = w.rooms[start.links[0].a === 0 ? start.links[0].b : start.links[0].a];
@@ -946,7 +970,7 @@
       populate(w, makeRng(contentSeed), opts);
 
       // Safety net: every lift and the way down must be reachable without opening anything.
-      w.valid = w.items.filter(it => it.type === 'lift' || it.type === 'stairs' || it.type === 'deepdoor' || it.type === 'key' || it.type === 'lever').every(it => reachable(w, it));
+      w.valid = w.items.filter(it => it.type === 'lift' || it.type === 'stairs' || it.type === 'deepdoor' || it.type === 'key' || it.type === 'lever' || (it.type === 'piece' && w.rooms[it.room].role !== 'vault')).every(it => reachable(w, it));
       return w;
     }
 
@@ -1651,7 +1675,8 @@
         inv: [], cache: 0, found: [], discoveries: [], hasKey: false, knot: false, honey: 0, jar: null, lure: null, trail: null,
         creatures: [], defeated: 0, secrets: 0, walked: 0, elapsed: 0, evadeCooldown: 0,
         target: null, liftTimer: 0, lift: null, timer: 0, revealTimer: 0, hints: {},
-        oldEchoes: Object.keys(save.echoes), recovered: false, death: null, deepest: 1
+        oldEchoes: Object.keys(save.echoes), recovered: false, death: null, deepest: 1,
+        pieces: [], goal: null, goalTimer: 0
       };
       run.fuel = run.maxFuel;
       if (kit >= 1) run.inv.push({ id: 'jar', value: 0 });
@@ -1666,7 +1691,7 @@
       Sound.setAmbience(true);
       if (!save.lore.glow) {
         Story.found('glow', true);
-        UI.toast('The mine is glowing again. Who lit a lamp down there?');
+        UI.toast('Something huge is waking up down there...');
       }
       if (run.tutorial) UI.hint(Input.isTouch ? 'Drag the left side of the screen to move' : 'Move with WASD or the arrow keys', 0);
     }
@@ -1679,8 +1704,10 @@
       // Reuse the cave shape where an echo lies, so it rests exactly where you fell.
       run.layoutSeed = echo ? echo.layoutSeed >>> 0 : hashString(run.seed + ':layout:' + layer);
       run.layoutTutorial = echo ? !!echo.tut : run.tutorial && layer === 1;
+      const owned = Object.assign({}, save.pieces);
+      run.pieces.forEach(id => { owned[id] = true; });
       const world = World.generate(layer, run.layoutSeed, hashString(run.seed + ':content:' + layer), {
-        tutorial: run.layoutTutorial, firstRuns: run.firstRuns, lore: save.lore
+        tutorial: run.layoutTutorial, firstRuns: run.firstRuns, lore: save.lore, pieces: owned
       });
       run.world = world;
       run.creatures = world.spawns.map(s => Creatures.create(s.type, s.x, s.y, s.elite));
@@ -1695,6 +1722,7 @@
       Render.setWorld(world);
       save.bestDepth = Math.max(save.bestDepth, layer);
       discoverRoom(run);
+      updateGoal(run);
       UI.banner(CONFIG.layers[layer].name);
       Sound.play('layer');
       UI.refreshInventory();
@@ -1721,6 +1749,93 @@
       UI.toast('☠ Your echo waits in this layer, and something guards it.', 'bad');
     }
 
+    // ---------- the goal: what to do right now ----------
+    const hasPiece = (run, id) => !!Save.data.pieces[id] || run.pieces.includes(id);
+    const pieceCount = run => PIECES.filter(p => hasPiece(run, p.id)).length;
+
+    function chooseGoal(run) {
+      const w = run.world, p = run.player, touch = Input.isTouch;
+      const find = type => {
+        let best = null;
+        for (const it of w.items) if (it.type === type && !it.gone && (!best || dist(p.x, p.y, it.x, it.y) < dist(p.x, p.y, best.x, best.y))) best = it;
+        return best;
+      };
+      const lift = text => ({ text, label: 'LIFT', target: find('lift') });
+      if (run.step < 4) {
+        if (run.step === 3) return lift('Go to the lift ◆. It takes you home.');
+        if (run.step === 2) return { text: 'Change your light.' };
+        return { text: 'Grab the shiny treasure.', label: 'TREASURE', target: find('relic') };
+      }
+      if (Save.data.won) return { text: 'The village is safe! Grab treasure for fun.' };
+      const missing = PIECES.filter(piece => !hasPiece(run, piece.id));
+      if (!missing.length) {
+        if (run.layer === 1) return { text: 'All 3 pieces! Go down the stairs ▼', label: 'STAIRS', target: find('stairs') };
+        return { text: 'Shut the BIG DOOR to win!', label: 'BIG DOOR', target: find('deepdoor') };
+      }
+      if (run.pieces.length) return lift('Ride a lift ◆ home to KEEP your piece.');
+      const inVault = it => w.rooms[it.room].role === 'vault';
+      const here = w.items.filter(it => it.type === 'piece' && !it.gone).sort((a, b) => inVault(a) - inVault(b))[0];
+      if (here) {
+        const locked = w.links.find(l => l.type === 'locked');
+        if (inVault(here) && locked) {
+          const key = find('key');
+          if (!run.hasKey && key) return { text: 'A piece is locked up. Find the rusty key.', label: 'KEY', target: key };
+          if (run.hasKey) return { text: 'Open the locked vault.', label: 'VAULT', target: locked };
+        }
+        return { text: 'Find the ' + PIECES.find(x => x.id === here.piece).name + ' ★', label: 'PIECE', target: here };
+      }
+      if (run.layer === 1) return { text: 'Go down the stairs ▼ for the last piece.', label: 'STAIRS', target: find('stairs') };
+      return lift('Go home ◆. A piece is still up in the caves.');
+    }
+
+    /** Pick the current goal and a point a few steps along the walking route to it. */
+    function updateGoal(run) {
+      run.goalTimer = 0.35;
+      const goal = chooseGoal(run), p = run.player;
+      if (goal.target) {
+        const lifts = goal.label === 'LIFT' ? run.world.items.filter(i => i.type === 'lift') : null;
+        const onTile = (it, x, y) => Math.floor(it.x / TS) === x && Math.floor(it.y / TS) === y;
+        const path = World.findPath(run.world, p.x, p.y, (x, y) =>
+          lifts ? lifts.some(it => onTile(it, x, y)) :
+            goal.target.tiles ? dist((x + 0.5) * TS, (y + 0.5) * TS, goal.target.x, goal.target.y) <= TS * 1.6 :
+              onTile(goal.target, x, y));
+        if (lifts && path && path.length) {
+          const end = path[path.length - 1];
+          goal.target = lifts.find(it => dist(it.x, it.y, end.x, end.y) < TS) || goal.target;
+        }
+        goal.way = path && path.length ? path[Math.min(4, path.length - 1)] : goal.target;
+        if (goal.target.known === false) { goal.target.known = true; UI.dirtyMap(); }
+      }
+      run.goal = goal;
+    }
+
+    function takePiece(run, item) {
+      const info = PIECES.find(x => x.id === item.piece);
+      item.gone = true;
+      run.pieces.push(item.piece);
+      const n = pieceCount(run);
+      run.discoveries.push(info.name);
+      FX.burst(item.x, item.y, '#ffd84a', 60, 170, 1.4);
+      FX.ring(item.x, item.y, 190, '#ffd84a', 1.1);
+      FX.ring(item.x, item.y, 110, '#fff2b0', 0.8);
+      FX.text(item.x, item.y - 26, info.name + '!', '#ffe27a');
+      FX.slow(0.9); FX.shake(4);
+      Sound.play('secret'); Sound.play('pickup');
+      UI.banner('LAMP PIECE ' + n + ' of ' + PIECES.length + '!');
+      UI.hint(n === PIECES.length ? 'You have all 3! Take them to the BIG DOOR!' : 'Got it! Now ride a lift ◆ home to KEEP it.', 6);
+      UI.dirtyMap();
+      updateGoal(run);
+    }
+
+    function beginWin(run) {
+      G.state = 'winning';
+      run.timer = settings().reducedMotion ? 3 : 7;
+      run.winStage = 0;
+      Input.clear();
+      UI.cinematic();
+      Sound.play('wake'); Sound.play('giggle');
+    }
+
     // ---------- onboarding ----------
     function setStep(run, step) {
       if (run.step >= step) return;
@@ -1733,12 +1848,12 @@
         // Show the way home: the first lift appears on the map and gets an arrow.
         const lift = run.world.items.find(it => it.type === 'lift');
         if (lift) { lift.known = true; UI.dirtyMap(); }
-        UI.hint('Follow the ◆ on your map to the mine lift', 0);
+        UI.hint('Follow the gold arrow to the lift ◆. It takes you home.', 0);
       }
       if (step === 4) {
         UI.pulseButton('tLantern', false);
         run.asleep = false;
-        UI.hint('Things are stirring below. Low light keeps you hidden. ' + (touch ? 'Flare' : 'Q') + ' stuns.', 7);
+        UI.hint('Your real job: find the 3 golden Lamp Pieces ★. Follow the gold arrow! ' + (touch ? 'Flare' : 'Q') + ' stuns creatures.', 9);
       }
     }
 
@@ -1838,6 +1953,7 @@
         if (d > CONFIG.liftRange) continue;
         const R = CONFIG.interactRange;
         switch (it.type) {
+          case 'piece': consider(it, d, 42, 'Take the ' + PIECES.find(x => x.id === it.piece).name); break;
           case 'relic': {
             let label = 'Take ' + RELICS[it.id].name;
             if (run.inv.length >= Inventory.capacity()) label = 'Swap for ' + RELICS[it.id].name + ' (drop ' + RELICS[run.inv[Inventory.cheapest(run)].id].name + ')';
@@ -1870,6 +1986,7 @@
       if (!t || t.gone) return;
       run.target = null; // two presses in one frame must not use the same thing twice
       if (t.type === 'relic') { Inventory.pickUp(run, t); tutorialEvent(run, 'relic'); }
+      else if (t.type === 'piece') takePiece(run, t);
       else if (t.type === 'lift') offerLift(run, t);
       else if (t.type === 'stairs') offerDescent(run);
       else if (t.type === 'note' || t.type === 'mark') {
@@ -1919,9 +2036,13 @@
     }
 
     function touchDoor(run, door) {
+      if (Save.data.won) { FX.text(door.x, door.y - 40, 'Zzz... let it sleep', '#d9c8ff'); Sound.play('snore'); return; }
+      const need = PIECES.length - pieceCount(run);
+      if (!need) { beginWin(run); return; }
       const first = !door.touched;
       door.touched = true;
       Story.found('deepdoor');
+      UI.hint('To shut this door you need ' + need + ' more Lamp Piece' + (need > 1 ? 's' : '') + ' ★', 6);
       if (!first) return;
       Save.data.stats.layer2++;
       Save.persist();
@@ -2028,7 +2149,7 @@
     }
 
     // ---------- ending a run ----------
-    function finish(run, escaped, abandoned) {
+    function finish(run, escaped, abandoned, won) {
       const save = Save.data, T_ = CONFIG.treasure, E = CONFIG.echo;
       const total = Inventory.carried(run);
       let banked = total, lost = 0, echoValue = 0, faded = 0, echoMade = false;
@@ -2057,6 +2178,15 @@
         };
         echoMade = true;
       }
+      // Pieces count only once they are carried home; otherwise they go back where they were.
+      const carried = run.pieces.filter(id => !save.pieces[id]);
+      if (escaped) carried.forEach(id => { save.pieces[id] = true; });
+      if (won) {
+        PIECES.forEach(p => { save.pieces[p.id] = true; });
+        save.won = true;
+        save.stats.wins++;
+        banked += WIN_BONUS;
+      }
       save.currency += banked;
       save.stats.banked += banked;
       save.stats.runs++;
@@ -2073,7 +2203,8 @@
         layer: run.deepest, found: run.found.slice(), kept: run.inv.map(e => e.id), discoveries: run.discoveries.slice(),
         cause: escaped ? 'You rode the lift back into the night air.' : abandoned ? 'You abandoned the descent.' : run.death.cause,
         deathKey: run.death ? run.death.key : null, seed: run.seed, time: run.elapsed, defeated: run.defeated,
-        wasDark: run.fuel <= 0
+        wasDark: run.fuel <= 0, won: !!won,
+        gained: escaped ? carried : [], dropped: escaped ? [] : carried
       });
     }
 
@@ -2153,6 +2284,16 @@
         if (run.timer <= 0) finish(run, false);
         return;
       }
+      if (G.state === 'winning') {
+        const total = settings().reducedMotion ? 3 : 7;
+        run.timer -= dt;
+        const k = 1 - run.timer / total;
+        if (run.winStage === 0 && k > 0.3) { run.winStage = 1; Sound.play('door'); FX.shake(7); }
+        if (run.winStage === 1 && k > 0.55) { run.winStage = 2; Sound.play('snore'); }
+        if (run.winStage === 2 && k > 0.74) { run.winStage = 3; Sound.play('win'); }
+        if (run.timer <= 0) finish(run, true, false, true);
+        return;
+      }
       if (G.state === 'ascending') {
         run.timer -= dt;
         if (run.timer <= 0) { UI.fade(false); finish(run, true); }
@@ -2185,6 +2326,7 @@
       if (run.revealTimer <= 0 || run.flareReveal > 0.25) { run.revealTimer = 0.15; reveal(run); }
       run.target = findTarget(run);
       updateTutorial(run, dt);
+      if ((run.goalTimer -= dt) <= 0) updateGoal(run);
 
       if (run.liftTimer > 0) {
         const p = run.player;
@@ -2206,7 +2348,7 @@
     }
 
     return {
-      start, update, interact, damage, drainHealth, die, evaded, startTrail, tutorialEvent, loadLayer, resume,
+      hasPiece, start, update, interact, damage, drainHealth, die, evaded, startTrail, tutorialEvent, loadLayer, resume,
       abandon() { if (G.run) finish(G.run, false, true); },
       skipAscent() { if (G.state === 'ascending' && G.run.timer < 1.8) G.run.timer = 0; }
     };
@@ -2459,6 +2601,16 @@
           if (motion) sparkle(x + Math.cos(t * 1.8 + y) * 14, y - 3 + Math.sin(t * 1.8 + y) * 10, 2.5 + Math.sin(t * 6 + x) * 1.5);
           if (settings().highContrast) outline(x, y - 2, 15, '#fff');
           break;
+        case 'piece': {
+          // A big golden chunk of lamp, hard to miss.
+          const lift = bob * 1.8;
+          ctx.globalAlpha = 0.25; circle(x, y, 22 + (motion ? Math.sin(t * 3) * 4 : 0), '#ffd84a'); ctx.globalAlpha = 1;
+          poly('#ffc531', [x - 11, y - 8 + lift, x - 2, y - 15 + lift, x + 10, y - 9 + lift, x + 6, y - 2 + lift, x + 12, y + 6 + lift, x - 2, y + 11 + lift, x - 9, y + 3 + lift]);
+          poly('#fff3b8', [x - 6, y - 7 + lift, x - 1, y - 11 + lift, x + 1, y + 6 + lift, x - 5, y + 2 + lift]);
+          sparkle(x + 14, y - 14 + lift, 5); sparkle(x - 15, y + 6 + lift, 3.5);
+          outline(x, y, 24 + (motion ? (t * 14) % 16 : 4), 'rgba(255,216,74,0.55)', 2);
+          break;
+        }
         case 'shard': poly('#f3d98b', [x, y - 5, x + 4, y, x, y + 5, x - 4, y]); break;
         case 'fuel':
           circle(x, y + 2, 7, '#ff9d2e'); ctx.fillStyle = '#c9b08a'; ctx.fillRect(x - 3, y - 10, 6, 6); circle(x - 2, y, 2, '#ffe2ae');
@@ -2481,7 +2633,8 @@
           ctx.strokeStyle = '#8f76c8'; ctx.lineWidth = 3; ctx.stroke();
           ctx.fillStyle = 'rgba(200,150,255,' + (0.6 + (motion ? Math.sin(t * 1.4) * 0.25 : 0)) + ')'; ctx.fillRect(x - 3, y - 48, 6, 74);
           circle(x - 14, y - 8, 5, '#c9a15a'); circle(x + 14, y - 8, 5, '#c9a15a');
-          if (!blinking(t, 2.3)) { eye(x - 1, y - 30, 4.5, 0, 0.6, 'open', 0.35); eye(x + 2, y - 17, 3, 0, 0.6, 'open', 0.35); }
+          if (Save.data.won) { eye(x - 1, y - 28, 4.5, 0, 0, 'shut'); eye(x + 2, y - 15, 3, 0, 0, 'shut'); }
+          else if (!blinking(t, 2.3)) { eye(x - 1, y - 30, 4.5, 0, 0.6, 'open', 0.35); eye(x + 2, y - 17, 3, 0, 0.6, 'open', 0.35); }
           break;
         case 'note': ctx.fillStyle = '#e8d9b0'; ctx.fillRect(x - 7, y - 9, 14, 17); ctx.fillStyle = '#6a5a3a'; for (let i = -5; i < 6; i += 4) ctx.fillRect(x - 4, y + i, 8, 1.5); break;
         case 'mark':
@@ -2725,7 +2878,7 @@
     }
     function glow(sprite, x, y, r) { ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2); }
 
-    const STATIC_LIGHT = { torch: 76, lift: 78, stairs: 52, deepdoor: 86, spring: 62, echo: 58, fuel: 28, relic: 20, note: 16 };
+    const STATIC_LIGHT = { piece: 88, torch: 76, lift: 78, stairs: 52, deepdoor: 86, spring: 62, echo: 58, fuel: 28, relic: 20, note: 16 };
 
     function drawDarkness(run, t, bounds) {
       const dark = run.fuel <= 0, hc = settings().highContrast;
@@ -2822,6 +2975,7 @@
       for (const it of world.items) {
         if (it.gone || !inBounds(it, bounds)) continue;
         if (it.type === 'torch') glow(sprites.amber, it.x, it.y - 6, 70);
+        else if (it.type === 'piece') glow(sprites.amber, it.x, it.y, 90);
         else if (it.type === 'echo' || it.type === 'spring') glow(sprites.blue, it.x, it.y, 55);
       }
       if (run.jar) glow(sprites.green, run.jar.x, run.jar.y, 85);
@@ -2874,6 +3028,11 @@
           if (it.hidden && !it.revealed && !it.gone && dist(it.x, it.y, p.x, p.y) < run.radius * 1.1 && Math.sin(t * 2.2 + it.x) > 0.6) { ctx.globalAlpha = 0.5; circle(it.x, it.y, 1.6, '#fff6c8'); ctx.globalAlpha = 1; }
         }
       }
+      // A far-off twinkle calls you toward a Lamp Piece.
+      for (const it of world.items) {
+        if (it.type !== 'piece' || it.gone || dist(it.x, it.y, p.x, p.y) < run.radius * 0.85 || !inBounds(it, bounds)) continue;
+        sparkle(it.x, it.y, 4 + (settings().reducedMotion ? 1 : Math.sin(t * 4) * 2));
+      }
       if (run.target && G.state === 'run') {
         const o = run.target;
         poly('#ffe9a8', [o.x - 6, o.y - 30, o.x + 6, o.y - 30, o.x, o.y - 22]);
@@ -2904,16 +3063,20 @@
       }
     }
 
-    function arrowToward(run, target, color, radius, label) {
+    function arrowToward(run, target, color, radius, label, nearest) {
       const p = run.player;
-      if (dist(p.x, p.y, target.x, target.y) < 90) return;
+      if (dist(p.x, p.y, target.x, target.y) < (nearest === undefined ? 90 : nearest)) return;
       const a = Math.atan2(target.y - p.y, target.x - p.x);
       const sx = view.w / 2 + (p.x - cam.ox) * view.zoom + Math.cos(a) * radius, sy = view.h / 2 + (p.y - cam.oy) * view.zoom + Math.sin(a) * radius;
       ctx.save(); ctx.translate(sx, sy); ctx.rotate(a);
       ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.fillStyle = color;
       ctx.beginPath(); ctx.moveTo(13, 0); ctx.lineTo(-7, -8); ctx.lineTo(-3, 0); ctx.lineTo(-7, 8); ctx.closePath(); ctx.stroke(); ctx.fill();
       ctx.restore();
-      if (label) { ctx.fillStyle = color; ctx.font = 'bold 11px Georgia'; ctx.textAlign = 'center'; ctx.fillText(label, sx, sy + 19); }
+      if (label) {
+        ctx.font = 'bold 11px Georgia'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(label, sx, sy + 20);
+        ctx.fillStyle = color; ctx.fillText(label, sx, sy + 20);
+      }
     }
 
     function nearestOf(run, test) {
@@ -2930,12 +3093,17 @@
       ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
       const p = run.player, motion = !settings().reducedMotion;
       if (G.state === 'run') {
-        if (Inventory.has(run, 'compass')) {
+        const goal = run.goal, reach = Math.max(1, view.zoom * 0.75);
+        const guiding = settings().guide && goal && goal.target;
+        if (guiding && dist(p.x, p.y, goal.target.x, goal.target.y) > 70) {
+          const aim = dist(p.x, p.y, goal.way.x, goal.way.y) > 26 ? goal.way : goal.target;
+          const pulse = motion ? Math.sin(t * 5) * 4 : 0;
+          arrowToward(run, aim, '#ffd84a', 56 * reach + pulse, goal.label, 0);
+        }
+        // The compass and low fuel also point home, when the gold arrow is not already doing so.
+        if (!(guiding && goal.label === 'LIFT') && (Inventory.has(run, 'compass') || run.fuel / run.maxFuel < 0.25)) {
           const lift = nearestOf(run, it => it.type === 'lift');
-          if (lift) arrowToward(run, lift, '#ece3cb', 78 * Math.max(1, view.zoom * 0.75), 'lift');
-        } else if (run.fuel / run.maxFuel < 0.25 || (run.tutorial && run.step === 3)) {
-          const lift = nearestOf(run, it => it.type === 'lift' && it.known);
-          if (lift) arrowToward(run, lift, '#ffd36b', 70 * Math.max(1, view.zoom * 0.75), 'lift');
+          if (lift) arrowToward(run, lift, '#ece3cb', 92 * reach, 'home');
         }
       }
       // Slow, gentle edge tint for low fuel or health. Never flashes.
@@ -2945,6 +3113,60 @@
       if (amount > 0.02) { ctx.globalAlpha = clamp(amount, 0, 1) * 0.8; ctx.drawImage(sprites.red, 0, 0, view.w, view.h); ctx.globalAlpha = 1; }
       if (G.state === 'dying') { ctx.fillStyle = 'rgba(0,0,0,' + clamp(1 - run.timer / 1.6, 0, 0.9) + ')'; ctx.fillRect(0, 0, view.w, view.h); worldTransform(); drawGhosts(); }
       if (G.state === 'ascending') drawAscent(run, t);
+      if (G.state === 'winning' || (G.state === 'end' && Save.data.won && run.winStage === 3)) drawWin(run, t);
+    }
+
+    // The ending: the eyes look out, the door slams, the pieces lock it, and it snores.
+    function drawWin(run, t) {
+      const motion = !settings().reducedMotion, total = motion ? 7 : 3;
+      const k = G.state === 'end' ? 1 : clamp(1 - run.timer / total, 0, 1);
+      const phase = (a, b) => clamp((k - a) / (b - a), 0, 1);
+      const w = view.w, h = view.h, cx = w / 2, cy = h * 0.47, s = Math.min(w * 0.36, h * 0.28);
+      ctx.fillStyle = 'rgba(5,4,12,' + phase(0, 0.08) + ')'; ctx.fillRect(0, 0, w, h);
+      if (k < 0.05) return;
+      const arch = () => { ctx.beginPath(); ctx.moveTo(cx - s, cy + s); ctx.lineTo(cx - s, cy - s * 0.2); ctx.arc(cx, cy - s * 0.2, s, Math.PI, 0); ctx.lineTo(cx + s, cy + s); ctx.closePath(); };
+      ctx.save(); arch(); ctx.clip();
+      ctx.fillStyle = '#0b0616'; ctx.fillRect(cx - s, cy - s * 1.3, s * 2, s * 2.4);
+      const look = motion ? Math.sin(t * 5) * 0.4 : 0;
+      for (const [dx, r] of [[-0.38, 0.27], [0.4, 0.2]]) {
+        circle(cx + dx * s, cy - s * 0.2, r * s, '#e9f59a');
+        circle(cx + (dx + look * r) * s, cy - s * 0.2, r * s * 0.35, '#101408');
+      }
+      // Two heavy doors slide shut.
+      const shut = phase(0.18, 0.31), gap = s * (1 - shut * shut);
+      for (const side of [-1, 1]) {
+        const x0 = side < 0 ? cx - s - gap : cx + gap;
+        ctx.fillStyle = '#3a2d58'; ctx.fillRect(x0, cy - s * 1.3, s, s * 2.4);
+        ctx.fillStyle = '#4c3b72'; for (let i = 0; i < 4; i++) ctx.fillRect(x0 + s * 0.1, cy - s * 0.9 + i * s * 0.5, s * 0.8, s * 0.1);
+      }
+      ctx.restore();
+      arch(); ctx.strokeStyle = '#8f76c8'; ctx.lineWidth = 7; ctx.stroke();
+      // The three pieces fly in and lock the door.
+      for (let i = 0; i < 3; i++) {
+        const f = phase(0.36 + i * 0.07, 0.46 + i * 0.07);
+        if (!f) continue;
+        const a = -Math.PI / 2 + i * 2.094, tx = cx + Math.cos(a) * s * 0.22, ty = cy + s * 0.1 + Math.sin(a) * s * 0.22;
+        const x = lerp(cx + (i - 1) * w * 0.5, tx, f), y = lerp(h + 40, ty, f), r = s * 0.16;
+        poly('#ffc531', [x, y - r, x + r, y, x, y + r, x - r, y]); sparkle(x + r * 0.4, y - r * 0.5, r * 0.45);
+      }
+      ctx.globalCompositeOperation = 'lighter';
+      if (k > 0.6) glow(sprites.amber, cx, cy + s * 0.1, s * (1.2 + phase(0.6, 0.8)));
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (k > 0.55) {
+        for (let i = 0; i < 4; i++) {
+          const z = motion ? (t * 0.4 + i * 0.25) % 1 : i * 0.25;
+          ctx.globalAlpha = 1 - z; ctx.fillStyle = '#e6dcff'; ctx.font = 'bold ' + Math.round(s * (0.14 + z * 0.2)) + 'px Georgia';
+          ctx.fillText('Z', cx + s * (0.7 + z * 0.7), cy - s * (0.4 + z));
+        }
+        ctx.globalAlpha = 1;
+      }
+      const size = Math.round(Math.min(34, w / 15));
+      ctx.font = 'bold ' + size + 'px Georgia'; ctx.fillStyle = '#ffe27a';
+      ctx.fillText(k < 0.31 ? 'Uh oh... it is awake!' : k < 0.74 ? 'SLAM!' : 'YOU SAVED THE VILLAGE!', cx, cy + s + size * 1.5);
+      if (motion && k > 0.74) {
+        for (let i = 0; i < 24; i++) sparkle((i * 137 + t * 20) % w, (i * 89 + t * (50 + i * 3)) % h, 3 + (i % 3) * 2);
+      }
     }
 
     function drawAscent(run, t) {
@@ -3000,6 +3222,7 @@
         const x = mx(it.x), y = my(it.y);
         g.fillStyle = color; g.strokeStyle = '#000'; g.lineWidth = 1.5; g.beginPath();
         if (shape === 'diamond') { g.moveTo(x, y - 7); g.lineTo(x + 6, y); g.lineTo(x, y + 7); g.lineTo(x - 6, y); }
+        else if (shape === 'star') { for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, r = i % 2 ? 3.5 : 9; g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } }
         else if (shape === 'down') { g.moveTo(x - 6, y - 5); g.lineTo(x + 6, y - 5); g.lineTo(x, y + 7); }
         else { g.rect(x - 2, y - 7, 4, 14); g.rect(x - 6, y - 3, 12, 4); }
         g.closePath(); g.stroke(); g.fill();
@@ -3009,6 +3232,7 @@
         else if ((it.type === 'stairs' || it.type === 'deepdoor') && it.known) mark(it, '#c9a8ff', 'down');
         else if (it.type === 'echo' && !it.gone) mark(it, '#8fd0ff', 'cross');
       }
+      for (const it of w.items) if (it.type === 'piece' && !it.gone) mark(it, '#ffe23a', 'star'); // drawn last, on top
       g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 2; g.beginPath(); g.arc(mx(run.player.x), my(run.player.y), 3.5, 0, TAU); g.stroke(); g.fill();
     }
 
@@ -3173,6 +3397,16 @@
       if (present.includes('fen')) person(spots.archive.x - 70 * s, spots.archive.y + 8 * s, '#4a6a8a', 1.1);
       if (present.includes('pip')) person(spots.campfire.x + 40 * s, spots.campfire.y + 6 * s, '#5a8a4a', 0.75);
 
+      // Fireworks once the Big Door is shut.
+      if (d.won && motion) {
+        for (let i = 0; i < 4; i++) {
+          const k = (t * 0.45 + i * 0.27) % 1, fx = w * (0.14 + i * 0.24), fy = h * (0.14 + (i % 2) * 0.07);
+          ctx.globalAlpha = 1 - k;
+          for (let j = 0; j < 14; j++) { const a = j * 0.449; circle(fx + Math.cos(a) * k * 70 * s, fy + Math.sin(a) * k * 70 * s + k * k * 26 * s, 3 * s, ['#ffd76a', '#ff9ab0', '#a8d8ff', '#c8f28a'][i]); }
+          ctx.globalAlpha = 1;
+        }
+      }
+
       // Decorations grow with restoration.
       const r = makeRng(5);
       const posts = Math.min(8, Math.floor(R / 2));
@@ -3203,7 +3437,7 @@
     const el = {};
     const IDS = ['hud', 'touch', 'hudDepth', 'hudLayer', 'hpFill', 'hpText', 'fuelRing', 'fuelPct', 'modeLabel', 'fuelWarn', 'carried', 'carriedBox',
       'btnPause', 'minimap', 'prompt', 'combos', 'inventory', 'hint', 'banner', 'toasts', 'loreCard', 'loreTitle', 'loreText', 'loreQuestion', 'loreClose',
-      'title', 'village', 'hotspots', 'speech', 'purse', 'purseValue', 'modal', 'panel', 'panelTitle', 'panelBody', 'panelButtons', 'fade', 'debug', 'tFlare'];
+      'title', 'village', 'hotspots', 'goalBar', 'goalStars', 'goalText', 'titleGoal', 'villageGoal', 'speech', 'purse', 'purseValue', 'modal', 'panel', 'panelTitle', 'panelBody', 'panelButtons', 'fade', 'debug', 'tFlare'];
     const RING = 2 * Math.PI * 27;
     const cache = {};
     let handlers = {}, escapeHandler = null;
@@ -3249,10 +3483,40 @@
       modal(title, '<p>' + text + '</p>', [{ label: yesLabel, danger: true, run: onYes }, { label: 'Cancel', run: onNo }], { focusDelay: 600 });
     }
 
+    const stars = run => PIECES.map(p => {
+      const home = Save.data.pieces[p.id], held = run && run.pieces.includes(p.id);
+      return '<i class="' + (home ? 'got' : held ? 'held' : '') + '" title="' + p.name + '">' + (home || held ? '★' : '☆') + '</i>';
+    }).join('');
+    const piecesHome = () => PIECES.filter(p => Save.data.pieces[p.id]).length;
+
+    /** The three steps to winning, used by the first-run card and How to Play. */
+    function questHtml() {
+      const step = (icon, title, text) => '<div class="row"><span class="stepIcon">' + icon + '</span><div class="grow"><b>' + title + '</b><small>' + text + '</small></div></div>';
+      return '<p><b>Something HUGE is waking up under your village.</b> Shut its door before it gets out of bed!</p>' +
+        step('★', '1. Go down and find 3 golden Lamp Pieces', 'Follow the gold arrow. It always points to your next job.') +
+        step('◆', '2. Ride a lift home to KEEP them', 'If you fall, you drop the piece you were carrying. Pieces already home stay safe.') +
+        step('▼', '3. Shut the BIG DOOR and WIN', 'It waits at the bottom, in the Flooded Ruins. Take all 3 pieces to it.') +
+        '<p class="tip">Why grab other treasure? It buys upgrades in the village, so you can go further.</p>';
+    }
+
+    function showIntro() {
+      modal('How to WIN', questHtml(), [
+        { label: "Let's go!", primary: true, run: () => { Save.data.introSeen = true; Save.persist(); closeModalQuietly(); Run.start(Game.startOptions()); } },
+        { label: 'Back', run: closeModal }
+      ], { focusDelay: 500 });
+    }
+    function beginRun() { if (Save.data.introSeen) Run.start(Game.startOptions()); else showIntro(); }
+
+    function cinematic() {
+      el.hud.hidden = el.touch.hidden = el.loreCard.hidden = el.banner.hidden = el.hint.hidden = true;
+      el.toasts.innerHTML = '';
+    }
+
     // ---------- screens ----------
     function showTitle() {
       closeAll(); G.state = 'title'; G.run = null;
       el.title.hidden = false;
+      el.titleGoal.innerHTML = Save.data.won ? '★★★ You saved the village!' : 'Goal: find 3 Lamp Pieces and shut the Big Door <span class="stars">' + stars() + '</span>';
       Sound.setAmbience(false);
     }
     function showVillage() {
@@ -3291,6 +3555,7 @@
         }));
       });
       el.purseValue.textContent = Save.data.currency;
+      el.villageGoal.innerHTML = '<span class="stars">' + stars() + '</span> ' + objective();
     }
 
     // ---------- in-run messages ----------
@@ -3369,6 +3634,10 @@
       const modeIcons = ['●○○ ', '●●○ ', '●●● '];
       put('mode', run.fuel <= 0 ? 'DARK' : modeIcons[run.mode] + CONFIG.lantern.modes[run.mode].label, v => { el.modeLabel.textContent = v; });
       put('carried', Inventory.carried(run), v => { el.carried.textContent = v; });
+      const goalText = run.step >= 4 && run.goal ? run.goal.text : '';
+      put('goalShown', !!goalText, v => { el.goalBar.hidden = !v; });
+      put('goalText', goalText, v => { el.goalText.textContent = v; });
+      put('goalStars', run.pieces.join() + piecesHome(), () => { el.goalStars.innerHTML = stars(run); });
       let prompt = '';
       if (G.state === 'run') {
         if (run.attached) prompt = '⚠ Leech! Wiggle or ' + (Input.isTouch ? 'tap Use' : 'press E');
@@ -3463,23 +3732,21 @@
 
     function objective() {
       const s = Save.data;
-      if (!s.tutorialDone) return 'Make your first descent.';
-      if (!s.stats.escapes) return 'Escape with treasure through a mine lift.';
-      const echo = Object.keys(s.echoes)[0];
-      if (echo) return 'Recover your echo in the ' + CONFIG.layers[echo].name + '.';
-      if (!s.stats.layer1) return 'Find the deeper way and push into the Flooded Ruins.';
-      if (!s.stats.layer2) return 'Find the deepest door.';
-      if (Object.keys(s.relics).length < RELIC_IDS.length) return 'Discover every relic.';
-      return 'Restore the village. The door below is still opening.';
+      if (s.won) return 'You saved the village! Play on for treasure.';
+      const next = PIECES.find(p => !s.pieces[p.id]);
+      if (!next) return 'Go down to the Flooded Ruins and shut the Big Door!';
+      return 'Find the ' + next.name + ' in ' + next.where + ', then ride a lift home.';
     }
 
     function boardPanel() {
       const s = Save.data, r = Village.restoration();
       const stat = (a, b) => '<span>' + a + '</span><span>' + b + '</span>';
-      modal('Notice Board', '<div class="tip"><b>Objective:</b> ' + objective() + '</div>' +
+      const echo = Object.keys(s.echoes)[0];
+      modal('Notice Board', '<div class="tip"><b>Goal:</b> ' + objective() + '</div>' +
+        (echo ? '<p>☠ Bonus: your lost treasure waits in the ' + CONFIG.layers[echo].name + '.</p>' : '') +
         (s.lore.glow ? '<h3>' + LORE.glow.title + '</h3><p>' + LORE.glow.text + ' <i>' + LORE.glow.question + '</i></p>' : '<h3>No news</h3><p>The village is quiet.</p>') +
         '<h3>Milestones</h3><div class="stats">' +
-        stat('Best depth', s.bestDepth || '-') + stat('Relics discovered', Object.keys(s.relics).length + ' / ' + RELIC_IDS.length) +
+        stat('Lamp Pieces home', piecesHome() + ' / ' + PIECES.length) + stat('Best depth', s.bestDepth || '-') + stat('Relics discovered', Object.keys(s.relics).length + ' / ' + RELIC_IDS.length) +
         stat('Creatures studied', Object.keys(s.creatures).length + ' / 4') + stat('Village restored', Math.round(r.points / r.max * 100) + '%') +
         stat('Rootbound Caves crossed', s.stats.layer1 ? '✔' : '—') + stat('Deepest door reached', s.stats.layer2 ? '✔' : '—') +
         stat('Successful escapes', s.stats.escapes) + stat('Echoes recovered', s.stats.echoesRecovered) + '</div>' +
@@ -3492,7 +3759,7 @@
       const controls = Input.isTouch
         ? '<ul><li>Drag the lower left to move.</li><li><b>Use</b> interacts and shakes off leeches.</li><li><b>Light</b> changes brightness. <b>Flare</b> stuns creatures.</li><li>Tap a relic in your satchel to use it.</li></ul>'
         : '<ul><li>Move: ' + K('up') + ' ' + K('left') + ' ' + K('down') + ' ' + K('right') + ' or arrows</li><li>Interact: ' + K('interact') + ' or Space</li><li>Lantern brightness: ' + K('lantern') + '</li><li>Flare: ' + K('flare') + '</li><li>Use relic: 1-8 · Combine: ' + K('combine') + '</li><li>Pause: Esc</li></ul>';
-      modal('How to Play', '<p>Descend, gather relics, and ride a <b>mine lift</b> (◆) home to bank them. Fall, and most of your treasure stays below as an <b>echo</b> you can go back for.</p>' +
+      modal('How to Play', questHtml() + '<p>If you fall, most of your treasure stays below as an <b>echo</b> you can go back for.</p>' +
         '<h3>Your lantern</h3><ul><li><b>Dim:</b> burns slowly, draws little attention.</li><li><b>Normal:</b> balanced.</li><li><b>Bright:</b> reveals hidden things, but burns fast and wakes danger.</li><li>A <b>flare</b> costs fuel. It stuns, and repeated flares dispel creatures.</li><li>With no fuel you can still move and escape, for a while.</li></ul>' +
         '<h3>Controls</h3>' + controls, [{ label: 'Close', primary: true, run: back || closeModal }]);
     }
@@ -3510,7 +3777,7 @@
       const toggle = (id, name, on) => '<div class="row"><div class="grow"><b>' + name + '</b></div><button data-do="toggle:' + id + '" aria-pressed="' + on + '">' + (on ? '✔ On' : 'Off') + '</button></div>';
       const sizes = [[0.9, 'Small'], [1, 'Medium'], [1.2, 'Large']];
       const actions = { up: 'Move up', down: 'Move down', left: 'Move left', right: 'Move right', interact: 'Interact', lantern: 'Lantern', flare: 'Flare', combine: 'Combine' };
-      let body = toggle('muted', 'Mute sound', s.muted) + toggle('reducedMotion', 'Reduced motion', s.reducedMotion) + toggle('highContrast', 'High contrast', s.highContrast) +
+      let body = toggle('guide', 'Gold guide arrow', s.guide) + toggle('muted', 'Mute sound', s.muted) + toggle('reducedMotion', 'Reduced motion', s.reducedMotion) + toggle('highContrast', 'High contrast', s.highContrast) +
         '<div class="row"><div class="grow"><b>Text size</b></div><div class="tabs" style="margin:0">' + sizes.map(([v, n]) => '<button data-do="size:' + v + '" class="' + (s.textSize === v ? 'active' : '') + '">' + n + '</button>').join('') + '</div></div>';
       if (!Input.isTouch) {
         body += '<h3>Keys</h3>' + Object.entries(actions).map(([id, name]) => '<div class="row"><div class="grow">' + name + '</div><button data-do="key:' + id + '">' + keyName(s.keys[id]) + '</button></div>').join('') +
@@ -3521,7 +3788,7 @@
       modal('Settings', body, [{ label: 'Done', primary: true, run: back || closeModal }]);
       const again = () => refresh(() => settingsPanel(back));
       const changed = () => { Save.persist(); applySettings(); again(); };
-      ['muted', 'reducedMotion', 'highContrast'].forEach(id => { handlers['toggle:' + id] = () => { s[id] = !s[id]; changed(); }; });
+      ['guide', 'muted', 'reducedMotion', 'highContrast'].forEach(id => { handlers['toggle:' + id] = () => { s[id] = !s[id]; changed(); }; });
       sizes.forEach(([v]) => { handlers['size:' + v] = () => { s.textSize = v; changed(); }; });
       Object.keys(actions).forEach(id => {
         handlers['key:' + id] = () => {
@@ -3540,7 +3807,7 @@
         };
       });
       handlers.defaultKeys = () => { s.keys = Object.assign({}, Save.DEFAULT_KEYS); changed(); };
-      handlers.newgame = () => confirm('New Game?', 'Your Marks, upgrades, discoveries and echoes will be erased.', 'Start over', () => { Save.reset(true); closeModalQuietly(); Run.start(); }, () => settingsPanel(back));
+      handlers.newgame = () => confirm('New Game?', 'Your Lamp Pieces, Marks, upgrades, discoveries and echoes will be erased.', 'Start over', () => { Save.reset(true); closeModalQuietly(); beginRun(); }, () => settingsPanel(back));
       handlers.reset = () => confirm('Reset all save data?', 'This permanently erases progress and settings. It cannot be undone.', 'Erase everything', () => { Save.reset(false); applySettings(); showTitle(); toast('Save data erased.'); }, () => settingsPanel(back));
     }
 
@@ -3552,7 +3819,7 @@
       Sound.suspend();
       const satchel = run.inv.length ? '<h3>Satchel</h3>' + run.inv.map(e => '<div class="row"><img alt="" src="' + Render.icon(e.id) + '"><div class="grow"><b>' + RELICS[e.id].name + '</b> <span class="pips">' + e.value + '</span><small>' + RELICS[e.id].effect + '</small></div></div>').join('') : '<p>Your satchel is empty.</p>';
       const resume = () => { Sound.resume(); Run.resume(); };
-      modal('Paused', satchel, [
+      modal('Paused', '<div class="tip"><span class="stars">' + stars(run) + '</span> <b>Now:</b> ' + (run.goal ? run.goal.text : '') + '</div>' + satchel, [
         { label: 'Resume', primary: true, run: resume },
         { label: 'How to Play', run: () => howToPanel(pauseMenu) },
         { label: 'Settings', run: () => { Sound.resume(); settingsPanel(pauseMenu); } },
@@ -3578,9 +3845,24 @@
       el.toasts.innerHTML = '';
       el.fade.classList.remove('on');
       const stat = (a, b) => '<span>' + a + '</span><span>' + b + '</span>';
+      if (sum.won) {
+        const s = Save.data;
+        modal('★ YOU WIN! ★', '<p style="text-align:center">You slammed the Big Door and locked it with all three Lamp Pieces. The Big Sleeper is snoring again.</p>' +
+          '<p class="big-number">★★★</p><div class="stats">' +
+          stat('Descents it took', s.stats.runs) + stat('Times you fell', s.stats.deaths) + stat('Treasure banked, with a ' + WIN_BONUS + ' hero bonus', sum.banked) + '</div>' +
+          '<p class="tip">The village is safe. Keep exploring to find every relic, or start a New Game in Settings to win it again.</p>', [
+          { label: 'See the party', primary: true, run: showVillage },
+          { label: 'Main menu', run: showTitle }
+        ], { focusDelay: 900, escape: showVillage });
+        return;
+      }
+      const pieceName = id => PIECES.find(p => p.id === id).name;
       const names = ids => { const n = {}; ids.forEach(id => { n[id] = (n[id] || 0) + 1; }); return Object.keys(n).map(id => RELICS[id].name + (n[id] > 1 ? ' x' + n[id] : '')).join(', '); };
       const deathTips = { watcher: CREATURE_NOTES.watcher.tip, burrower: CREATURE_NOTES.burrower.tip, leech: CREATURE_NOTES.leech.tip, thorn: 'Thorn roots only hurt while you move through them. Go around.', vent: 'Spore vents warn before they burst. Wait, then cross.', geyser: 'Geysers warn before they burst. Wait, then cross.', dark: 'At 25% fuel, head for a lift. Amber Seeds can be burned for fuel.' };
-      let html = '<p class="' + (sum.escaped ? '' : 'bad-text') + '" style="text-align:center">' + sum.cause + '</p>' +
+      const pieceNews = sum.gained.map(id => '<p class="tip"><b>★ You brought home the ' + pieceName(id) + '!</b></p>').join('') +
+        sum.dropped.map(id => '<p class="bad-text" style="text-align:center">You dropped the ' + pieceName(id) + '! It rolled back to where you found it.</p>').join('');
+      let html = '<p class="' + (sum.escaped ? '' : 'bad-text') + '" style="text-align:center">' + sum.cause + '</p>' + pieceNews +
+        '<p style="text-align:center"><span class="stars">' + stars() + '</span><br><b>Next:</b> ' + objective() + '</p>' +
         '<p style="text-align:center;color:var(--muted)"><i>' + (sum.abandoned ? '' : quip(sum.escaped ? 'escape' : sum.deathKey)) + '</i></p>' +
         '<p class="big-number" id="endBanked">' + coin(sum.banked) + '</p><div class="stats">' +
         stat('Depth reached', sum.layer + ' · ' + CONFIG.layers[sum.layer].name) + stat('Marks banked', sum.banked) +
@@ -3609,7 +3891,7 @@
     }
 
     const actions = {
-      start: () => Run.start(Game.startOptions()),
+      start: beginRun,
       village: showVillage,
       title: showTitle,
       workshop: () => stationPanel('workshop'),
@@ -3622,7 +3904,7 @@
     };
 
     return {
-      toast, hint, banner, loreCard, refreshInventory, dirtyMap, closeModal, closeAll, showTitle, showVillage, showRun, updateVillage, applySettings, pauseMenu, endScreen,
+      cinematic, toast, hint, banner, loreCard, refreshInventory, dirtyMap, closeModal, closeAll, showTitle, showVillage, showRun, updateVillage, applySettings, pauseMenu, endScreen,
       choice(title, html, buttons) { modal(title, html, buttons); },
       bumpCarried() { bounce(el.carriedBox); },
       pulseButton(id, on) { $(id).classList.toggle('pulse', on); },
@@ -3705,7 +3987,7 @@
 
   // === 18c. MAIN LOOP =======================================================
   const Game = (function () {
-    const SIMULATING = { run: 1, dying: 1, transition: 1, ascending: 1 };
+    const SIMULATING = { run: 1, dying: 1, transition: 1, ascending: 1, winning: 1 };
     const params = new URLSearchParams(window.location.search);
     let last = 0, slowFrames = 0, sampled = 0;
 
@@ -3796,7 +4078,7 @@
   })();
 
   // A small handle for testing and balancing from the browser console.
-  window.LanternDeep = { CONFIG, G, Save, World, Run, Game, Inventory, Lantern, Creatures, Render, UI, Input };
+  window.LanternDeep = { PIECES, CONFIG, G, Save, World, Run, Game, Inventory, Lantern, Creatures, Render, UI, Input };
 
   Game.init();
 })();

@@ -45,6 +45,8 @@
       <canvas id="minimap" width="150" height="150" aria-label="Map of discovered rooms"></canvas>
     </div>
 
+    <div id="goalBar" role="status" hidden><span id="goalStars" class="stars"></span><span id="goalText"></span></div>
+
     <div id="hudBottom">
       <div id="prompt" role="status"></div>
       <div id="combos"></div>
@@ -80,6 +82,7 @@
     <div class="titleWrap">
       <h1>Lantern Deep</h1>
       <p class="tagline">The dark remembers what you take.</p>
+      <p id="titleGoal" class="titleGoal"></p>
       <nav class="menu">
         <button class="primary" data-action="start">Start Run</button>
         <button data-action="village">Village</button>
@@ -106,6 +109,7 @@
       <button class="hotspot" data-action="campfire" data-spot="campfire"><b>Campfire</b></button>
       <button class="hotspot" data-action="board" data-spot="board"><b>Notice Board</b></button>
     </div>
+    <div id="villageGoal" class="glass"></div>
     <div id="speech" class="glass" hidden></div>
   </section>
 

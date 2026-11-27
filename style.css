@@ -187,6 +187,32 @@ body:not(.touch) #touch { display: none; }
   #banner { top: 44%; font-size: 1.4rem; }
 }
 
+/* ---------- The goal ---------- */
+.stars i { font-style: normal; color: #77708c; font-size: 1.15em; }
+.stars i.got, .stars i.held { color: #ffd84a; text-shadow: 0 0 8px rgba(255, 200, 60, 0.8); }
+.stars i.held { text-decoration: underline dotted; }
+#goalBar {
+  position: absolute; left: 50%; transform: translateX(-50%); top: calc(108px + var(--safe-t));
+  display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(560px, 60vw);
+  background: var(--glass); border: 2px solid #ffd84a; border-radius: 22px; padding: 4px 14px;
+  font-size: 0.9rem; font-weight: bold; text-align: center;
+}
+#goalBar .stars { white-space: nowrap; }
+.titleGoal { color: var(--gold); margin: -12px auto 18px; max-width: 440px; font-size: 0.95rem; }
+#villageGoal { position: absolute; left: 50%; transform: translateX(-50%); top: calc(60px + var(--safe-t)); width: max-content; max-width: 92vw; padding: 6px 14px; text-align: center; font-size: 0.85rem; border-color: #ffd84a; }
+.stepIcon { flex: none; width: 36px; text-align: center; font-size: 1.6rem; color: #ffd84a; }
+
+@media (max-width: 600px) {
+  #goalBar { top: calc(174px + var(--safe-t)); max-width: 94vw; font-size: 0.82rem; }
+  #hint { top: 29%; }
+  #toasts { top: 58%; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  #goalBar { top: calc(100px + var(--safe-t)); max-width: 48vw; font-size: 0.78rem; }
+  #hint { top: 140px; }
+  #villageGoal { top: auto; bottom: calc(6px + var(--safe-b)); font-size: 0.75rem; }
+}
+
 /* ---------- Screens and panels ---------- */
 .screen { position: fixed; inset: 0; z-index: 10; }
 #title { display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 45%, rgba(7, 10, 20, 0.35), rgba(7, 10, 20, 0.88)); overflow-y: auto; touch-action: pan-y; }

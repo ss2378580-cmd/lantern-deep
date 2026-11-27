@@ -5,6 +5,12 @@
 A goofy-spooky top-down exploration roguelite that runs in the browser, on desktop and phone.
 Plain HTML5 Canvas and JavaScript: no libraries, no art files, no build step.
 
+## How to win
+
+1. Find the three Lamp Pieces (follow the gold arrow).
+2. Ride a mine lift home to keep each one.
+3. Take all three to the Big Door at the bottom of the Flooded Ruins and shut it.
+
 ## Run
 
 Open `index.html` in a browser.
