@@ -2,8 +2,11 @@
 
 *The dark remembers what you take.*
 
-A goofy-spooky top-down exploration roguelite that runs in the browser, on desktop and phone.
-Plain HTML5 Canvas and JavaScript: no libraries, no art files, no build step.
+**[Play it now](https://lantern-deep-six.vercel.app)**: free, in your browser, on a computer or phone.
+
+Something huge is waking up under your village. Take your lantern down into the caves, find what you need to shut it in, and get back out before the dark gets you. It's a bit goofy and a bit scary.
+
+Made with plain JavaScript on an HTML5 canvas: no libraries, no art files, no build step.
 
 ## How to win
 
